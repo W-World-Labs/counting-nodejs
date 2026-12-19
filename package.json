@@ -1,0 +1,17 @@
+{
+  "name": "counting-selfhost",
+  "version": "2.0.0-rc.3",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node scripts/start.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "dependencies": {
+    "bcryptjs": "3.0.3",
+    "redis-parser": "3.0.0"
+  }
+}

@@ -1,0 +1,438 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Counting · 性能监控</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#060607;color:#eee;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;--red:#ff433e;--line:#303033;--soft:#aaaab1}
+header,nav,.row,.tabs,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{padding:12px 16px;background:#202022;border-bottom:1px solid #414144}
+header strong{font:600 17px system-ui;letter-spacing:.01em}
+header svg{width:30px;color:var(--red)}
+nav{padding:7px 14px;gap:5px}
+a,button,select{color:#ccc;background:#111113;border:1px solid #39393c;padding:4px 10px;font:inherit;text-decoration:none;cursor:pointer}
+button:hover,a:hover,select:hover{background:#363639;color:white}
+.active{background:#d32924;color:white;border-color:#ff7169}
+small,.dim,footer{color:var(--soft);font-size:11px}
+b{font-weight:500}
+em{color:var(--red);font-style:normal}
+.push{margin-left:auto}
+main{display:grid;grid-template-columns:1.05fr 1.35fr 1.15fr 1fr;gap:2px;background:#272729;border-block:2px solid #303033}
+section{min-width:0;background:#070708;overflow:hidden}
+.wide{grid-column:span 2}
+.tabs{gap:0;height:32px;background:#101011;border-bottom:1px solid var(--line);padding:0 10px}
+.tabs b{font:500 13px system-ui;background:#27272a;padding:6px 12px;margin-left:9px;border-top:1px solid #74747b}
+.tabs small{margin-left:auto;color:#c1c1c5;letter-spacing:.08em;font-size:10px}
+.pad{padding:12px 15px;position:relative}
+.metrics{display:flex;justify-content:space-between;margin:8px 0 12px}
+.metrics>div{flex:auto;padding-left:9px;border-left:1px solid var(--line)}
+.metrics>div:first-child{padding:0;border:0}
+strong{font:400 clamp(17px,1.6vw,32px)/1.25 system-ui;font-variant-numeric:tabular-nums;display:block}
+.big{font-size:34px}
+.rule{display:flex;justify-content:space-between;align-items:center;margin:8px 0 5px;border-bottom:1px solid var(--line);padding-bottom:3px;color:#babac0;font-size:11px}
+svg{display:block;width:100%}
+.graph{background:repeating-linear-gradient(#222225 0 1px,transparent 1px 25%),repeating-linear-gradient(90deg,#202023 0 1px,transparent 1px 10%);margin:10px 0 5px;border-block:1px solid #303033}
+table{border-collapse:collapse;width:100%;font-size:11px;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:4px 3px;border-bottom:1px solid #242427;white-space:nowrap}
+th{font-weight:400;color:#a8a8af}
+td:first-child,th:first-child{text-align:left}
+tbody tr:hover{background:#252527}
+.hot{color:#ff625c;background:#290f11}
+.track{height:6px;background:#202023;position:relative;flex:1}
+.track i{display:block;height:100%;background:#c8c8cd}
+.bar{display:flex;gap:7px;align-items:center;margin:6px 0;font-size:11px}
+.bar span{width:68px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bar b{min-width:50px;text-align:right}
+.bar small{width:44px;text-align:right}
+.heat{display:flex;gap:2px;height:13px;flex:1}
+.heat i{flex:1}
+.legend{display:flex;justify-content:space-between;color:#aaa;font-size:10px}
+.scroll{overflow:auto}
+.segments{display:flex;gap:2px;height:14px;margin-block:8px}
+.segments i:hover{outline:1px solid white}
+.empty{display:grid;place-content:center;min-height:105px;color:#aaa;text-align:center}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.note{font:12px/1.8 system-ui;color:#b2b2b9;margin:9px 0}
+footer{padding:12px 16px}
+footer a{padding:0;border:0;background:none;text-decoration:underline}
+@media(max-width:1200px){main{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){main,.split{grid-template-columns:1fr}
+.wide{grid-column:auto}
+header,nav{padding:8px}
+.pad{padding:10px}
+.tabs small{font-size:9px}
+.push{margin-left:0}
+td,th{padding:4px 2px}
+nav a,button{padding:4px 7px}
+header strong{font-size:15px}
+.big{font-size:26px}}
+input{font:inherit;color:white;background:#101012;border:1px solid #454548;padding:5px 8px;min-width:0;flex:1}
+.asset{display:flex;gap:6px;margin:8px 0}
+.asset input{width:0}
+.asset button{white-space:nowrap}
+#tagname{overflow-wrap:anywhere}
+#channels{padding:8px 14px;background:#101012;border-bottom:1px solid #333;max-height:130px;overflow:auto}
+#channels a{overflow-wrap:anywhere;max-width:100%}
+#channels[hidden]{display:none}
+#channels b{padding-left:7px}
+#channels .active small{color:white}
+#tagname{max-width:100%}
+dialog{color:#eee;background:#101012;width:min(420px,88vw);border:1px solid #444;border-top:2px solid #f54a40;padding:22px}
+dialog::backdrop{background:#000b}
+dialog h2{font-size:18px;margin:0 0 14px}
+dialog label{display:block;margin:10px 0 5px}
+dialog input,dialog select{width:100%;padding:10px;display:block;background:#080809;border:1px solid #454548;color:white}
+dialog .row{justify-content:flex-end;margin-top:16px}
+dialog button{padding:8px 14px}
+#warn{color:#ff7972}
+#gate{display:inline}
+#nav form{margin:0}
+#livePanel{border-block:1px solid #353537;background:#09090a;display:grid;grid-template-columns:minmax(285px,24%) 1fr}
+#liveSummary{padding:13px 16px;border-right:1px solid var(--line);display:grid;grid-template-columns:36% 1fr;gap:8px}
+#liveSummary b{font:500 29px/1.2 system-ui;display:block;font-variant-numeric:tabular-nums}
+#liveSummary time{font-size:11px;color:#ddd;white-space:nowrap}
+#liveSummary p{grid-column:1/-1;margin:0;font-size:11px;color:#999;line-height:1.45}
+#liveSummary .pulse{display:inline-block;width:6px;height:6px;background:#666;border-radius:50%;margin-right:6px}
+#liveSummary[data-ok] .pulse{background:var(--red);box-shadow:0 0 6px #f44541}
+#online{color:#ff5a51}
+#livePlot{padding:9px 16px 6px;min-width:0}
+#livePlot button{padding:2px 7px}
+#livePlot .row{gap:4px}
+#livePlot output{margin-left:auto;color:#ddd;font-size:11px}
+#liveChart{position:relative;cursor:crosshair;height:82px;touch-action:pan-y;margin:6px 0 3px;background:repeating-linear-gradient(#262629 0 1px,transparent 1px 25%),repeating-linear-gradient(90deg,#1a1a1d 0 1px,transparent 1px 12.5%);border-bottom:1px solid #353535}
+#liveChart:focus-visible{outline:1px solid #f66}
+#liveChart svg{height:100%}
+#liveChart span{position:absolute;top:3px;left:5px;color:#c2c2c5;font-size:10px;background:#09090ae0;padding:0 3px}
+#liveTicks{display:flex;justify-content:space-between;color:#999;font-size:10px}
+@media(max-width:820px){#livePanel{grid-template-columns:1fr}
+#liveSummary{border:0;padding:10px 14px 0}
+#livePlot output{flex-basis:100%;margin-top:3px}
+#livePlot{padding:10px 14px}}
+[hidden]{display:none!important}
+body{font-variant-numeric:tabular-nums}
+header{background:#151517;padding:11px 17px}
+header strong{letter-spacing:-.025em}
+header a{border:none;padding:6px 12px}
+
+#tagname{overflow-wrap:anywhere}
+#cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#0d0d0f;border-block:1px solid #343438}
+#cards div{border-left:1px solid #303036;padding:10px 16px}
+#cards b{display:block;font:500 clamp(22px,2.05vw,38px)/1.22 system-ui;letter-spacing:-.04em;overflow-wrap:anywhere}
+#cards div:nth-child(2) b{color:#ff645b}
+#cards small{letter-spacing:.04em}
+#main{grid-template-columns:repeat(4,minmax(0,1fr))}
+#mapWrap{position:relative;background:linear-gradient(90deg,#151517 1px,transparent 1px),linear-gradient(#151517 1px,transparent 1px);background-size:8.333% 20%;border-block:1px solid #333}
+#earth{max-height:310px}
+#earth path{stroke:#09090b;stroke-width:.85;fill:#343438;vector-effect:non-scaling-stroke}
+#earth path:hover{stroke:#fff;stroke-width:1.5}
+#earth .recent{stroke:#ff9b89}
+#mapRead,#trendRead,#heatRead{display:block;font-size:11px;min-height:18px;color:#dedee2}
+#mapRead{margin-top:7px}
+#countries{max-height:290px;overflow:auto}
+#countries button{width:100%;display:flex;justify-content:space-between;background:none;border-width:0 0 1px;text-align:left;padding:7px 0}
+#countries button:hover,#countries button:focus-visible{background:#222}
+#countries em{margin-right:8px}
+.trafficBand{height:18px;display:flex;gap:1px;margin-bottom:12px}
+#trendBars{height:147px;display:flex;gap:3px;align-items:stretch;margin:10px 0 4px;border-block:1px solid #333;background:repeating-linear-gradient(#222226 0 1px,transparent 1px 25%)}
+#trendBars button{flex:1;min-width:0;padding:0;border:0;display:flex;flex-direction:column;justify-content:flex-end;background:transparent}
+#trendBars button:hover,#trendBars button:focus-visible{background:#29292c}
+#trendBars button.gap{background:repeating-linear-gradient(-45deg,transparent 0 7px,#18181a 7px 8px)}
+#trendBars i{display:block;width:100%}
+#hours{display:grid;grid-template-columns:24px repeat(24,1fr);gap:3px;margin:14px 0 9px;font-size:10px;color:#aaa}
+#hours button{min-width:0;padding:0;border:0;height:17px}
+#hours button:hover,#hours button:focus-visible{outline:1px solid white}
+#points form{margin:0}
+#points input{min-width:100px}
+#points a{display:inline-block;padding:3px 6px}
+#points .scroll{max-height:185px;margin-top:9px}
+#points td{text-align:right}
+#points td:first-child{text-align:left}
+#pointForm{display:flex;gap:5px}
+#share .asset input{min-width:0}
+#trafficBand .bar span{width:92px}
+#trendRead,#heatRead{margin:6px 0}
+#runtime{font-size:11px}
+#channels a{max-width:100%;white-space:normal}
+#channels{display:flex;gap:4px}
+.reportGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px;background:#262629}
+#views{overflow:auto;max-height:218px}
+#views .bar span{width:88px}
+#intro{padding:6px 16px;display:flex;gap:10px;color:#aaa;background:#101012;font-size:11px}
+button:focus-visible,a:focus-visible{outline:1px solid #fff;outline-offset:1px}
+@media(max-width:1120px){#main{grid-template-columns:repeat(2,minmax(0,1fr))}
+#cards div{padding:8px}}
+@media(max-width:680px){#main,.reportGrid{grid-template-columns:1fr}
+.wide{grid-column:auto}
+#cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+#cards div:nth-child(n+4){border-top:1px solid #333}
+#cards div:nth-child(5){grid-column:span 2}
+#hours{gap:2px}
+#intro{flex-wrap:wrap}
+header{gap:5px;padding:9px}
+header a{padding:4px 7px}
+.tabs small{letter-spacing:0}
+.tabs b{padding:5px}
+#channels{max-height:116px}}
+:root{color-scheme:dark;--surface:#111214;--edge:#2a2b2e;--ink:#f4f4f5;--muted:#a6a7ae;--hot:#ff574d;--space:clamp(14px,2.25vw,42px)}
+body{background:#090a0c;--line:var(--edge);--soft:var(--muted);--red:var(--hot);color:var(--ink);font:13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums;padding:0 var(--space) 32px;max-width:1920px;margin:auto}
+header{height:65px;padding:0 var(--space);margin:0 calc(-1 * var(--space));background:#0d0e10;border-bottom:1px solid var(--edge);gap:20px}
+header a,header .brand{border:0;background:transparent;color:var(--muted);margin:0;border-radius:0;padding:0 2px;display:inline-flex;align-items:center;height:100%;font-weight:550}
+header a.active{color:#fff;background:transparent;box-shadow:inset 0 -2px var(--hot)}
+header .brand{color:white;gap:10px;font:680 21px/1.1 system-ui;letter-spacing:-.055em;margin-right:18px}
+.brand svg{width:32px;height:32px}
+header .brand:hover,header a:hover{background:none;color:white}
+#runtime,#clock,.tabs small,#point,.mono,#liveTicks,#highTime,.kicker{font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.015em}
+#runtime{color:#c2c3ca}
+#runtime:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:#8ddab4;margin:0 8px 1px 0}
+#clock{color:#9b9da5}
+button,select,input,a:not(header a){background:#17181b;border:1px solid #343539;border-radius:6px;color:#dedfe3;min-height:31px;line-height:1.35;padding:6px 11px;font:inherit}
+button,select,a{transition:background-color .14s,border-color .14s}
+button:hover,select:hover,a:not(header a):hover{background:#26272b;border-color:#505056}
+button:disabled{opacity:.45;cursor:default}
+button.active,a.active:not(header a),.zoom button[aria-pressed=true]{background:#35201f;color:#ff8e86;border-color:#703934}
+:focus-visible{outline:2px solid #ff857a;outline-offset:3px}
+#guideBtn{background:transparent;border-color:var(--edge);padding:5px 12px;font-size:12px}
+#mast{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:26px 0 19px}
+h1{margin:0;font-size:clamp(23px,2vw,32px);line-height:1.22;letter-spacing:-.04em;font-weight:620;overflow-wrap:anywhere}
+#mast p{margin:6px 0 0;color:var(--muted);font-size:12px}
+#mast>div{min-width:0}
+#actions{display:flex;gap:8px;align-items:center}
+#actions button,#actions a,#submit{padding:8px 15px;font-weight:550;min-height:37px}
+#create,#submit{background:#fb544b;border:1px solid #ff786e;color:#170904;font-weight:650}
+#create:hover,#submit:hover{background:#ff776e}
+nav:empty,#project:empty{display:none}
+nav,#channels{padding:0;margin:0 0 14px;gap:6px;background:none;border:0}
+#tagname{display:none}
+#cards,#livePanel,#main section,#project section{background:var(--surface);border:1px solid var(--edge);border-radius:10px}
+#cards{padding:18px 0}
+#cards div{padding:0 clamp(14px,1.65vw,30px);border-left:1px solid var(--edge)}
+#cards div:first-child{border:0}
+#cards b,#liveSummary b,.metrics strong{font-family:system-ui,sans-serif;font-weight:530;font-variant-numeric:tabular-nums;letter-spacing:-.045em}
+#cards b{font-size:clamp(25px,2.25vw,41px);line-height:1.3;margin-top:4px}
+#cards div:nth-child(2) b{color:var(--ink)}
+#cards small,#liveSummary small,.metrics small{font-size:12px;color:#bbbcc3;letter-spacing:.01em}
+#intro{color:#9798a2;padding:9px 2px 12px;background:none;border:0;font-size:11px}
+#livePanel{grid-template-columns:minmax(325px,25%) 1fr;margin-bottom:14px}
+#liveSummary{grid-template-columns:.78fr 1.22fr;padding:19px 20px;align-content:center;gap:12px 8px}
+#liveSummary b{font-size:35px;margin:4px 0}
+#liveSummary p,.note{color:#9c9da7;font-size:12px;line-height:1.65}
+#livePlot{padding:15px 20px 12px}
+#livePlot .row{gap:6px}
+#livePlot .row>b{font-size:14px;font-weight:600}
+#livePlot button,.zoom button,button[data-period],button[data-mode],button[data-metric]{font-size:12px;min-height:27px;padding:4px 10px}
+#livePlot output{margin-left:12px;min-width:125px;text-align:right}
+#liveChart{height:108px;margin-top:13px;background:linear-gradient(#27282c 1px,transparent 1px) 0 0/100% 25%,linear-gradient(90deg,#1e1f22 1px,transparent 1px) 0 0/8.333% 100%}
+#liveChart span{background:#111214dd}
+#liveTicks{color:#9b9ca4}
+#main,.reportGrid{gap:14px;border:0;background:transparent;align-items:stretch}
+#project{margin-bottom:16px}
+.tabs{height:44px;padding:0 18px;background:transparent;gap:9px;border-bottom:1px solid #25262a}
+.tabs b{background:none;padding:0;margin:0;color:var(--ink);font-size:14px;font-weight:600}
+.tabs small{font-size:10px;color:#94969f;margin-left:auto}
+.idx{font:11px ui-monospace,Menlo,monospace;color:#ed776b}
+.pad{padding:16px 18px}
+.rule{padding-bottom:5px;border-color:var(--edge)}
+td,th,.bar{font-size:12px}
+td,th{padding:8px 5px}
+th{color:var(--muted)}
+.bar{margin:11px 0}
+.track,.segments,.trafficBand{border-radius:3px;overflow:hidden}
+#main section:has(#networks){grid-column:span 2}
+#countries{max-height:281px}
+#countries button{font-size:13px;padding:8px 4px}
+#countries b,.bar b,td{font-variant-numeric:tabular-nums}
+#countries button:hover{background:#222327}
+#mapWrap{border:0;background:linear-gradient(#202125 1px,transparent 1px) 0 0/100% 20%,linear-gradient(90deg,#202125 1px,transparent 1px) 0 0/8.333% 100%}
+#earth path{fill:#3a3c42;stroke:#131519}
+#earth path[data-cc=CN]{stroke:#757883}
+#earth path:hover{stroke:white}
+#mapRead,#heatRead,#trendRead{color:#b8b9c1;font-size:12px}
+#hours button{min-height:17px;border-radius:2px}
+#trendBars button{min-height:0;padding:0;border-radius:0}
+#trendBars button i{border-radius:2px 2px 0 0}
+#hours{gap:3px}
+#dimension{width:100%}
+.empty{padding:22px 4px;color:#989aa4}
+#guide,#finder,#creator{padding:24px;border:1px solid #3a3c41;border-radius:12px;background:#121316;box-shadow:0 25px 90px #000a;max-height:88vh}
+dialog::backdrop{background:#020205b8;backdrop-filter:blur(4px)}
+dialog h2{margin:5px 0 15px;font-size:22px;letter-spacing:-.02em}
+dialog .kicker{color:var(--hot)}
+dialog input,dialog select{width:100%;background:#090a0c;min-height:38px}
+dialog .row{justify-content:flex-end;margin-top:18px}
+#guide{width:min(560px,92vw)}
+#guide p{line-height:1.7;color:#bdbfc7}
+#guide h3{font-size:14px;margin:18px 0 4px}
+#guide code{display:block;overflow-wrap:anywhere;padding:10px;border-radius:6px;background:#090a0c;color:#ffc5bd;font-size:12px}
+#message:not(:empty){display:block;margin:10px 0;color:#ff847b}
+footer{border:none;color:#989aa4;gap:6px;margin-top:18px;padding:10px 0}
+footer a:not(header a){background:none;color:#c4c4c9;padding:0;min-height:auto;border:none;text-decoration:underline;font:inherit}
+footer details{max-width:100%}
+footer pre{overflow-wrap:anywhere}
+@media(max-width:1120px){#main{grid-template-columns:repeat(2,minmax(0,1fr))}
+header{gap:13px}
+#clock{display:none}}
+@media(max-width:850px){#livePanel{grid-template-columns:1fr}
+#liveSummary{border-right:0;border-bottom:1px solid var(--edge);grid-template-columns:1fr 1.2fr 2fr;align-items:center}
+#liveSummary p{grid-column:auto}
+#runtime{display:none}
+#livePlot output{flex-basis:auto}
+#cards b{font-size:24px}}
+@media(max-width:680px){
+ header{height:56px;gap:14px;flex-wrap:nowrap;font-size:12px}
+header .brand{margin:0;gap:6px;font-size:18px}
+.brand svg{width:25px}
+header .push{display:none}
+#guideBtn{font-size:11px;padding:4px 8px;margin-left:auto}
+#mast{margin:20px 0 14px}
+#mast p{font-size:11px}
+ #main,.reportGrid{grid-template-columns:minmax(0,1fr);gap:10px}
+#main section:has(#networks),.wide{grid-column:1}
+ #cards{grid-template-columns:repeat(6,minmax(0,1fr));padding:0}
+ #cards div{grid-column:span 2;padding:13px 10px}
+ #cards div:nth-child(n+4){grid-column:span 3;border-top:1px solid var(--edge)}
+ #cards div:nth-child(4){border-left:0}
+ #cards small{font-size:11px}
+ #cards b{font-size:clamp(20px,5.4vw,26px)}
+ #liveSummary{grid-template-columns:1fr 1.3fr;padding:14px;gap:6px}
+#liveSummary p{grid-column:1/-1}
+#liveSummary b{font-size:29px}
+ #livePlot,.pad{padding:13px}
+#livePlot .row{justify-content:space-between;gap:4px}
+#livePlot .push{display:none}
+#livePlot output{margin:3px 0 0;text-align:left;flex-basis:100%}
+ .tabs{padding:0 13px}
+.tabs small{font-size:9px}
+#actions{width:100%}
+#actions button{flex:1}
+ #livePlot button,.zoom button,button[data-period]{min-height:29px;padding:4px 8px}
+ #liveTicks{font-size:10px}
+.metrics{flex-wrap:wrap;gap:8px}
+.metrics>div{flex:1 1 auto}
+input,select{font-size:16px}
+}
+@media(max-width:385px){header{gap:9px}
+header .brand{font-size:16px}
+.brand svg{width:21px}
+#guideBtn{border:0;padding:0}
+#guideBtn span{display:none}
+.tabs small{letter-spacing:0}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.tabs b{border:0;box-shadow:none}
+#guideBtn:hover{background:#28292d}
+#guide p{margin-top:5px}
+#nav:has([data-kind]){padding-bottom:8px;border-bottom:1px solid var(--edge);gap:5px}
+#nav:has([data-kind]) span.push{flex-basis:100%}
+#nav [data-kind]{font-size:12px;padding:5px 9px;border-color:transparent}
+#nav [data-kind].active{border-color:#7d413c}
+#nav #reload{margin-left:auto}
+@media(max-width:680px){#nav #reload{margin-left:0}
+#runtime{display:none}
+#actions:empty{display:none}}
+</style>
+<header><a class="brand" href="/" aria-label="Counting 首页"><svg viewBox="0 0 34 32" aria-hidden="true"><path d="M3 23 8 11M11 28 21 4M20 25 28 7M29 22l3-7" fill="none" stroke="#ff594f" stroke-width="4.5"/></svg>Counting</a><a id="toData" href="/">访问分析</a><a id="toPerf" href="/performance">性能监控</a><span class="push"></span><span id="runtime"></span><small id="clock"></small><button id="guideBtn">接入<span>指南</span></button></header>
+<dialog id="guide" aria-labelledby="gt"><small class="kicker">COUNTING / QUICKSTART</small><h2 id="gt">接入指南</h2>
+<h3>01　先创建报告</h3><p>在首页选择创建报告，保存标识。推荐设置密码，尤其是需要上报错误的项目。已使用的标识无法更改可见性。</p>
+<h3>02　嵌入透明图片</h3><p>从报告复制 HTML 或 Markdown。每次成功加载图片计一次访问，图片代理和缓存可能影响计数。下方是当前域名的示例路径。</p><code id="examplePixel"></code>
+<h3>03　查看统计</h3><p>通过报告链接查看来源、地区和性能。为不同页面添加统计点，即可在同一份报告中分别查看。</p><code id="exampleReport"></code>
+<h3>04　可选的错误上报</h3><p>私密报告中生成只写令牌，复制示例请求到应用。脱敏样本仅保留 7 天。请勿上传个人信息或密钥。</p>
+<div class="row"><form method="dialog"><button>关闭指南</button></form></div></dialog>
+<div id="mast"><div><h1 id="heading"></h1><p id="caption"></p></div><div id="actions"></div></div>
+<nav id="nav"></nav><main id="main"></main>
+<footer><b>Counting · MIT</b>　UTC 时间 · 访问统计包含自动请求和测试流量 · 来源与设备低频项合并（少于 3 次） · IP 属地及 ASN 由 <a href="https://db-ip.com">DB-IP Lite</a> 提供 · CC BY 4.0</footer>
+<script nonce="__NONCE__">
+const {cityMeta,telemetry,feed,point="",points=[],overflow=0,projectCount=0,rates={},technical=false,stack,count,stats:S,tag,ref,refs,allCount,untagged,low,protected:secured,profiles,bench}=__DATA__
+const $=s=>document.getElementById(s),labels={A:'PHP',B:'Node.js',C:'Rust'},kinds={telemetry:'错误上报',atlas:'地图数据',page:'页面访问',read:'只读 JSON',image:'图片请求',presence:'在线刷新',report:'报告',performance:'性能页',other:'其他'},names={init:'入口初始化',geo:'IP 属地',asn:'ASN 网络',city:'省市定位',link:'网络分类',detail:'请求信息',classify:'来源解析',open:'打开数据库',lock:'写锁与校验',redis:'Redis',log:'明细写入',bucket:'聚合与提交',report:'访问汇总',profile:'性能汇总',render:'渲染与编码',tracecommit:'性能记录入库',ledgercommit:'Redis 提交（含日志）',full:'含日志总耗时',total:'提交前耗时'}
+let kind=Object.hasOwn(kinds,location.hash.slice(1))?location.hash.slice(1):'page',dimension='country',metric=2,mode='page'
+
+const suffix=(source,isPerf=false)=>{
+ const q=new URLSearchParams()
+ if(point)q.set('point',point)
+ if(source)q.set('source',source)
+ if(isPerf)q.set('performance','1')
+ return q.size?'?'+q:''
+}
+const scopePath=tag?'/r/'+tag:'/'
+$('toData').href=scopePath+suffix(ref)
+$('toPerf').href=tag?scopePath+suffix(ref,true):'/performance'
+$(technical?'toPerf':'toData').classList.add('active')
+$('runtime').textContent=tag?(secured?'密码保护 · 已解锁':'公开报告'):(technical?labels[stack]+' × Redis':'实时统计')
+$('heading').textContent=tag?tag+(point?' / '+point:''):(technical?'性能监控':'访问概览')
+$('caption').textContent=technical?'请求耗时、服务吞吐与运行状态':tag?'图片访问与来源统计 · '+(secured?'私密报告':'公开报告'):'首页访问统计 · 每 20 秒更新在线趋势与地区分布'
+$('guideBtn').onclick=()=>{
+ const name=tag||'my-site'
+ $('examplePixel').textContent=location.origin+'/a/'+name+(point?'/'+point:'')+'.gif'
+ $('exampleReport').textContent=location.origin+'/r/'+name+(point?'?point='+point:'')
+ $('guide').showModal()
+}
+function timeNow(){$('clock').textContent=new Date().toISOString().slice(11,19)+' UTC'}
+timeNow();setInterval(timeNow,1000)
+
+if(tag&&secured)window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+function tagNav(){
+ $('nav').innerHTML='<a href="/">← 首页</a><b id="tagname">'+tag+(point?' / '+point:'')+'</b><span class="push"></span><button id="reload">↻ 刷新报告</button>'+(secured?'<form id="gate" method="post"><button name="action" value="lock">立即锁定</button></form>':'')
+}
+const fmt=v=>v==null?'—':v.toFixed(v>=10?1:3),sum=a=>a.reduce((x,y)=>x+y,0),pct=x=>(100*x).toFixed(1)+'%',red='#ff453f'
+const panel=(id,title,sub,body,wide=false)=>'<section class="'+(wide?'wide':'')+'"><div class="tabs"><span class="idx">'+id+'</span><b>'+title+'</b><small>'+sub+'</small></div><div class="pad">'+body+'</div></section>'
+const rule=(a,b='')=>'<div class="rule"><span>'+a+'</span><span>'+b+'</span></div>'
+const metrics=items=>'<div class="metrics">'+items.map(([a,b])=>'<div><small>'+a+'</small><strong>'+b+'</strong></div>').join('')+'</div>'
+const table=(cols,rows)=>'<div class="scroll"><table><thead><tr>'+cols.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const empty=(s='等待更多样本')=>'<div class="empty">'+s+'</div>'
+const bar=(s,v,max,txt,extra='',color='#ccc')=>'<div class="bar"><span>'+s+'</span><div class="track"><i style="background:'+color+';width:'+100*v/(max||1)+'%"></i></div><b>'+txt+'</b>'+(extra?'<small>'+extra+'</small>':'')+'</div>'
+const buttons=(obj,current,key)=>Object.entries(obj).map(([k,v])=>'<button data-'+key+'="'+k+'" class="'+(k==current?'active':'')+'">'+v+'</button>').join('')
+function plot(a,h=105,bars=false,second=[]){
+ if(!a.length)return empty('每满 8 次请求生成一个点')
+ const max=Math.max(...a,...second,.0001),w=500/a.length,y=v=>h-3-(h-7)*v/max
+ const line=(arr,color)=>'<polyline stroke="'+color+'" fill="none" stroke-width="1.6" vector-effect="non-scaling-stroke" points="'+arr.map((v,i)=>[(i+.5)*w,y(v)].join(',')).join(' ')+'"/>'
+ return '<svg class="graph" role="img" aria-label="峰值 '+fmt(max)+'" viewBox="0 0 500 '+h+'" style="height:'+h+'px" preserveAspectRatio="none">'+(bars?'':line(a,'#eee')+line(second,red))+a.map((v,i)=>'<rect x="'+(i*w+1)+'" width="'+(w-2)+'" y="'+y(v)+'" height="'+(h-y(v))+'" fill="'+(v===max?red:'#ddd')+'" opacity="'+(bars?.84:.18)+'"><title>'+(i+1)+' · '+fmt(v)+'</title></rect>').join('')+'</svg>'
+}
+const desc=(a,b)=>'<div class="legend"><span>'+a+'</span><span>'+b+'</span></div>'
+const note=s=>'<p class="note">'+s+'</p>'
+function render(){
+ $('runtime').textContent=stack+' / '+labels[stack]+' × Redis'
+ $('nav').innerHTML='<span class="push"></span>'+buttons(kinds,kind,'kind')+'<button id="reload">↻ 刷新页面</button>'
+
+ if(tag){kind='page';tagNav()}
+ const p=profiles[kind]||{n:0,errors:0,workers:0,trend:[],hist:[],phases:{}},a=p.phases,T=a.total||[],keys=Object.keys(names).filter(k=>k!=='total'&&a[k]),rank=keys.slice().sort((x,y)=>a[y][metric]-a[x][metric]),hot=rank[0]
+ const trend=p.trend.map(g=>g.total),max=Math.max(0,...trend)
+ const hour=Array.from({length:24},(_,i)=>S.hour?.[String(i).padStart(2,'0')]||0),total=sum(hour)
+ const phaseTable=table(['步骤 / ms','均值','P50','P95','P99','峰值','样本'],[...keys,...(a.total?['total']:[])].map(k=>[k===hot?'<em>'+names[k]+'</em>':names[k],...a[k].slice(0,5).map(fmt),a[k][5]]))
+ const nav=performance.getEntriesByType('navigation')[0]
+ const tls=nav.secureConnectionStart?nav.connectEnd-nav.secureConnectionStart:0
+ const timings={'重定向':nav.redirectEnd-nav.redirectStart,DNS:nav.domainLookupEnd-nav.domainLookupStart,TCP:Math.max(0,nav.connectEnd-nav.connectStart-tls),TLS:tls,'请求至首字节':nav.responseStart-nav.requestStart,'传输':nav.responseEnd-nav.responseStart,'解析至交互':nav.domInteractive?nav.domInteractive-nav.responseEnd:0}
+ const days=Array.from({length:7},(_,i)=>new Date(Date.now()-(6-i)*864e5).toISOString().slice(0,10))
+ const b=bench?.[mode]||[]
+ $('main').innerHTML=
+
+ panel('01',tag?'图片性能':'实时吞吐','REDIS / LOG',tag?metrics([['图片 PV',count],['样本数',p.n]])+note('仅当前技术栈的本报告请求。'):Object.entries(labels).map(([k,v])=>rule(k+' · '+v,((rates[k]||0)/60).toFixed(2)+' 请求/s')).join('')+note('三站分别统计最近 6 个完整的 10 秒窗口。包含心跳、报告等已写入日志的请求。')+metrics([['本栈记录',rates[stack]||0],['所选样本',p.n]]))+
+ panel('02','请求延迟','LATENCY / MS',metrics([['平均',fmt(T[0])],['P50',fmt(T[1])],['P95','<em>'+fmt(T[2])+'</em>'],['P99',fmt(T[3])],['最大',fmt(T[4])]])+rule('应用总耗时　<em>━ '+(names[hot]||'')+'</em>','每 8 次均值 · 峰值 '+fmt(max)+' ms')+plot(trend,122,false,p.trend.map(g=>g[hot]||0))+desc('较早 · '+trend.length+' 组','最近完整组 →')+metrics([['窗口样本',p.n],['异常 ≥400',p.errors],['进程标记',p.workers],['跨度 / s',p.span??'—']]),true)+
+ panel('03','延迟分布','HISTOGRAM',rule('按 2 倍间隔分桶','请求数')+(p.n?plot(p.hist,112,true)+desc('<0.063 ms','1 → 1024+ ms')+rule('最慢区间','≥ 1024 ms · '+p.hist[15])+[1,4,16,64].map((v,i)=>{const n=sum(p.hist.slice(0,5+2*i));return bar('< '+v+' ms',n,p.n,n,pct(n/p.n))}).join(''):empty()))+
+ panel('04','阶段耗时','STAGE MATRIX',phaseTable+rule('平均耗时占比','总计 '+fmt(T[0])+' ms')+'<div class="segments">'+keys.map((k,i)=>'<i title="'+names[k]+' '+pct(a[k][0]/T[0])+'" style="background:'+(k===hot?red:'hsl(0 0% '+(32+60*i/keys.length)+'%)')+';flex:'+a[k][0]+'"></i>').join('')+'</div>'+note('总耗时截止响应体编码完成。应用总耗时未计入最终日志写入与网络，实测端到端耗时包含两者。各阶段分位数不能相加。'),true)+
+ panel('05','瓶颈排序','COST / MS',buttons({0:'均值',1:'P50',2:'P95',3:'P99'},metric,'metric')+rule('阶段','耗时')+(rank.map(k=>bar(names[k],a[k][metric],a[hot][metric],fmt(a[k][metric]),'',k===hot?red:'#ccc')).join('')||empty())+rule('波动热图','行内相对峰值')+(trend.length?keys.map(k=>{const v=p.trend.map(g=>g[k]||0);return '<div class="bar"><span>'+names[k]+'</span><div class="heat">'+v.map(x=>'<i title="'+fmt(x)+' ms" style="background:'+(x===Math.max(...v)&&x?red:'rgba(255,255,255,'+(.07+.78*x/(Math.max(...v)||1))+')')+'"></i>').join('')+'</div></div>'}).join(''):empty()))+
+ panel('06',tag?'当前报告页链路':'浏览器链路','LOCAL / MS',metrics([['导航至首字节',fmt(nav.responseStart)],['加载完成',nav.loadEventEnd?fmt(nav.loadEventEnd):'—']])+Object.entries(timings).map(([k,x])=>bar(k,x,Math.max(...Object.values(timings)),fmt(x),'',k==='请求至首字节'?red:'#ccc')).join('')+rule('本次导航',nav.nextHopProtocol)+metrics([['传输 KB',fmt(nav.encodedBodySize/1024)],['解码 KB',fmt(nav.decodedBodySize/1024)]])+note('仅在本机测量，未上传。连接复用、缓存或浏览器限制可能令部分阶段显示为 0。')+rule('本次应用 / ms','Server-Timing')+(nav.serverTiming||[]).map(v=>bar(names[v.name]||'其他',v.duration,Math.max(...(nav.serverTiming||[]).map(x=>x.duration)),fmt(v.duration))).join(''))+
+
+ panel('07','处理进程','WORKERS',metrics([['样本',p.n],['进程标记',p.workers],['异常',p.errors]])+note('同一进程标记表示样本由同一工作进程处理。进程数与冷启动次数不同。')+rule('时间跨度',p.span+' s')+note('每类保留最近 256 个样本。Redis 日志确认和网络等待不包含在提交前的阶段耗时中。'))+
+ (tag?panel('08','图片计时','TIMING',note('图片计数、来源和日志同步提交至 Redis。实际提交耗时见响应 Server-Timing 的 ledgercommit，full 包含最终写入。')) :
+ panel('08','三栈实测','HTTPS / BENCH',buttons({page:'完整首页',image:'透明 GIF'},mode,'mode')+(b.length?table(['栈','并发','成功/总数','请求/s','P50','P95','P99','应用 P50','属地 P50'],b.map(x=>[x[0]===stack?'<em>'+x[0]+'</em>':x[0],...x.slice(1)]))+note(bench.note):empty('尚无已验证的同条件对照数据'))+note('A 使用 PHP，B 使用 Node.js，C 使用独立 Rust 服务。首页与图片分开测试，均包含请求入库。'),true)+
+ panel('09','记录范围','TRACE LOG',table(['路由','样本','异常','P95 ms'],Object.entries(kinds).map(([k,s])=>[s,profiles[k]?.n||0,profiles[k]?.errors||0,fmt(profiles[k]?.phases.total?.[2])]))+note('每类取最近 256 条已完成的应用请求。少于 3 条不显示阶段分位数。计数实时更新，首页性能汇总缓存 1 秒。当前链路单列日志提交耗时。')+note('性能页不增加首页 PV。切换统计维度不会发请求。只读 JSON 与 HEAD 不计访问。')))
+}
+document.addEventListener('click',e=>{
+ if(e.target.id==='reload'){location.reload();return}
+ const d=e.target.dataset
+ if(d.copy!==undefined){copyValue($("out"+d.copy).value,e.target);return}
+ if(d.kind){kind=d.kind;history.replaceState(null,'','#'+kind)}
+ else if(d.metric)metric=+d.metric
+ else if(d.mode)mode=d.mode
+ else return
+ render()
+})
+$('heading').textContent=tag?tag+(point?' / '+point:''):(technical?'性能监控':'访问概览')
+$('caption').textContent=technical?'请求耗时、服务吞吐与运行状态':tag?'图片访问与来源统计 · '+(secured?'私密报告':'公开报告'):'首页访问统计 · 每 20 秒更新在线趋势与地区分布'
+$('guideBtn').onclick=()=>{
+ const name=tag||'my-site'
+ $('examplePixel').textContent=location.origin+'/a/'+name+(point?'/'+point:'')+'.gif'
+ $('exampleReport').textContent=location.origin+'/r/'+name+(point?'?point='+point:'')
+ $('guide').showModal()
+}
+function timeNow(){$('clock').textContent=new Date().toISOString().slice(11,19)+' UTC'}
+timeNow();setInterval(timeNow,1000)
+
+render()
+window.addEventListener('load',()=>setTimeout(render,20))
+</script></html>

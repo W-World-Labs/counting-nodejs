@@ -1,0 +1,16 @@
+node_modules/
+.env*
+*.pem
+*.key
+*.bin
+*.node
+*.log
+*.aof
+*.rdb
+*.sock
+.DS_Store
+
+/config.php
+/dist/
+/src/rust/target/
+__pycache__/
