@@ -63,6 +63,7 @@ if op=='event' then
 end
 if op=='cached' then return out(c('GET',p..'homecache') or '')  end
 if op=='cache' then c('SET',p..'homecache',k,'EX',1); return '1' end
+if op=='snapshot' then return out({count=total('@'),rows=c('HGETALL',p..'groups:@')}) end
 if op=='read' then return out(total('@')) end
 if op=='digest' then return out(digest(k)) end
 if op=='grant' then c('SET',p..'grant:'..a,k,'EX',1800); return '1' end
@@ -108,6 +109,16 @@ local function series(scope,dims,member)
   c('HINCRBY',key,'province:'..prov,1)
   if city~='' then c('HINCRBY',key,'town:'..prov..'|'..city,1) end
  end
+ local cc,area,place=string.match(dims.locality or '','^([A-Z][A-Z])|([^|]+)|([^|]*)$')
+ if cc and cc==dims.country then
+  local function add(field)
+   if c('HEXISTS',key,field)==1 or tonumber(c('HGET',key,'areaFields') or 0)<1024 then
+    if c('HINCRBY',key,field,1)==1 then c('HINCRBY',key,'areaFields',1) end
+   end
+  end
+  add('area:'..cc..'|'..area)
+  if place~='' then add('place:'..cc..'|'..area..'|'..place) end
+ end
  local cat=dims.traffic or 'unknown'
  local auto=(cat=='bot' or cat=='proxy' or cat=='prefetch') and 1 or 0
  c('HINCRBY',key,'class:'..cat,1)
@@ -133,14 +144,14 @@ local function series(scope,dims,member)
 end
 local function metrics(scope)
  local raw=c('HGETALL',p..'v2:'..scope)
- local t={province={},town={},access={},exit={},heat={},traffic={},history={},countries={},recent={},uv=c('PFCOUNT',p..'uv:'..scope),pv=0}
+ local t={area={},place={},province={},town={},access={},exit={},heat={},traffic={},history={},countries={},recent={},uv=c('PFCOUNT',p..'uv:'..scope),pv=0}
  local ts=tonumber(c('TIME')[1])
  local latest=''
  local geo,seen={},{}
  for i=1,#raw,2 do
   local key,value=raw[i],raw[i+1]
   local prefix,name=string.match(key,'^(%a+):(.+)$')
-  if prefix=='province' or prefix=='town' then
+  if prefix=='province' or prefix=='town' or prefix=='area' or prefix=='place' then
    if tonumber(value)>=3 then t[prefix][name]=tonumber(value) end
   elseif prefix=='access' or prefix=='exit' then t[prefix][name]=tonumber(value)
   elseif prefix=='heat' then t.heat[name]=tonumber(value)
@@ -241,10 +252,34 @@ local function online(scope,member,readback)
  end
  if n>0 then
   remember(minute,n)
-  remember(minute+1,c('ZCOUNT',key,'('..(minute*60000),'+inf'))
+  if scope~='@' then remember(minute+1,c('ZCOUNT',key,'('..(minute*60000),'+inf')) end
  end
  if not readback then return end
  return out({online=n,peak=peak,peakAt=tonumber(stamp),now=now,since=tonumber(start),insights=metrics(scope),minutes=c('HVALS',history)})
+end
+if op=='visible' then
+ local t=c('TIME')
+ local now=t[1]*1000+math.floor(t[2]/1000)
+ local tabs=p..'tabs:'..k
+ -- Positive scores are visible tabs. Negative scores prevent a late pulse
+ -- from resurrecting a closed tab. Every visible interval gets a fresh ID.
+ c('ZREMRANGEBYSCORE',tabs,0,now-36000)
+ c('ZREMRANGEBYSCORE',tabs,36000-now,-1)
+ local old=tonumber(c('ZSCORE',tabs,a))
+ if old or c('ZCARD',tabs)<64 then
+  if b=='leave' then c('ZADD',tabs,-now,a)
+  elseif not old or old>0 then c('ZADD',tabs,now,a) end
+ end
+ c('EXPIRE',tabs,37)
+ local last=tonumber(c('ZREVRANGE',tabs,0,0,'WITHSCORES')[2])
+ local key=p..'live:@'
+ if last and last>0 then
+  -- Other clients use a 60 s window. Align this member's deadline to 36 s.
+  c('ZADD',key,last-24000,k)
+  c('EXPIRE',key,61)
+ else c('ZREM',key,k) end
+ if b=='leave' then return '1' end
+ return online('@','',true)
 end
 if op=='pulse' then return online('@',k,true) end
 if op=='hit' or op=='pixel' then
@@ -307,6 +342,7 @@ if op=='hit' or op=='pixel' then
  end
  if k~='@' then return redis.error_reply('BADHIT') end
  local n=bump('@')
+ if ARGV[6]=='shell' then return out({count=n}) end
  return out({count=n,rows=c('HGETALL',p..'groups:@')})
 end
 if op=='report' or op=='live' then

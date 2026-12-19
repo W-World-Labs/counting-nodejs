@@ -41,6 +41,38 @@ npm start
 
 仅在新部署的空目录中以服务账号使用 umask 077 和 openssl rand -hex 32 生成 presence.key，放在 COUNTING_DATA 中。仅对专用空库通过 redis-cli -s 指向配置的套接字，执行 SETNX count:r1:ready 1 和 SETNX count:r1:active 1。已有实例使用原 Redis 和密钥。建议启用 AOF 和每秒刷盘。
 
+
+## 仪表盘与接口
+
+本仓附带构建好的 `src/shared/ui.json`，不含运行配置和访问数据。改动页面、样式或翻译后，在项目根目录运行 `python3 scripts/prepare.py --bundle` 并提交更新后的前端包。Node.js 重启服务以加载变更，Rust 重新编译。界面提供简体中文和英文，切换语言不会重新记录 PV。
+
+| 路径 | 行为 |
+| --- | --- |
+| `GET /api/data/overview`、`GET /api/data/performance` | 读取首页与性能数据，不增加 PV |
+| `GET /api/data/r/{id}` | 报告数据，支持 point、source 和 performance。私密报告需要本站会话 |
+| `POST /api/presence` | 同源心跳。前端通过 X-Counting-Tab 传入 32 位小写十六进制随机值，X-Counting-Presence 使用 pulse 或 leave |
+| `GET /api/ip`、`GET /api/ip?ip=8.8.8.8` | 查询本次连接或单个公网 IPv4、IPv6。位置和网络类型均为估算。每分钟每来源 60 次、全站 1200 次，超过返回 429 |
+| `GET /api/ip/credits` | 离线数据来源和许可 |
+
+首页每 12 秒发送可见心跳，同一浏览器会话的标签页合并，最后一个标签隐藏或离开时下线，断线 36 秒过期。禁用 Cookie 时按 IP 和浏览器估算。图片只按最近 60 秒请求估算活跃量。IP 质量根据 ASN、代理与 VPN 数据提供线索，不能据此认定滥用。
+
+只缓存带哈希的 JS、CSS 和公开地图。不要缓存计数图片、仪表盘文档、报告和 JSON API。应用在发送正常响应前确认 Redis 写入，成功后返回 X-Counting-Id。日志写入失败返回 503。请监控 X-Request-Lost 并检查 Redis 容量。日志流近似保留最近 5 万条。浏览器缓存命中和上游直接拦截的请求不会到达应用。代理日志可能记录查询串，请按需关闭。多个实例共享同一个专用 Redis 和私有数据目录时，沿用已有 presence.key，禁止重复初始化。报告口令可跨站验证，登录 Cookie 限当前主机。
+
+### 可选的全球城市数据
+
+从 [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) 下载 CSV gzip，设置 ARCHIVE、CSV_SHA1（解压后校验值）和 COUNTING_DATA。用服务账号在私有目录内构建，每月更新时最后替换清单。
+
+```sh
+python3 scripts/build_city.py "$ARCHIVE" "$CSV_SHA1" "$COUNTING_DATA/stage"
+mv "$COUNTING_DATA"/stage/*.bin "$COUNTING_DATA/"
+mv "$COUNTING_DATA/stage/city-index.json" "$COUNTING_DATA/"
+rmdir "$COUNTING_DATA/stage"
+```
+
+数据经过区间编码与地名去重，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用。展示结果的页面须保留 [IP Geolocation by DB-IP](https://db-ip.com/) 链接。未安装索引时 IP 查询返回 503，首页和图片仍正常计数。
+
+按 [配置指南](docs/SETUP.md) 安装基础地图与网络库。在私有构建目录准备 100000.json 和 [Natural Earth Admin 1](https://www.naturalearthdata.com/downloads/10m-cultural-vectors/10m-admin-1-states-provinces/) 的 10m GeoJSON（命名为 regions.json）。安装 Shapely 2 后运行项目的 scripts/map_regions.py，将 regions.bin、regions-index.json 一起安装到 COUNTING_DATA。每个统计范围最多保留 1024 个海外行政区与城市计数字段，每项满 3 次才展示。
+
 ## 第一个报告
 
 1. 选择「创建报告」，输入标识并决定是否设置密码。可见性在创建后固定。

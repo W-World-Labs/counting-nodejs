@@ -1,0 +1,96 @@
+/* The same grid tracks hold the initial frame, empty results and populated panels. */
+html{scrollbar-gutter:stable}
+#clock{width:12ch;text-align:right}
+#runtime{min-width:136px;text-align:right}
+#mast>div:first-child{max-width:100%}
+#heading,#caption,#cards b,#point{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#mast #actions[hidden],.report #actions,.performance #actions{display:none}
+#intro{height:39px;line-height:18px;overflow:auto}
+#basis{height:60px;overflow:auto}
+#liveTicks{height:16px}
+#livePlot output{width:154px}
+#main>section,#project>section{display:flex;flex-direction:column;height:420px}
+#main>section>.tabs,#project>section>.tabs{flex:none}
+#main>section>.pad,#project>section>.pad{flex:1;min-height:0;overflow:auto}
+#main>section:nth-child(n+4){height:365px}
+#main>section:nth-child(n+7){height:490px}
+#main>section:first-child:has(#drill:not([hidden])){height:600px}
+#project>section{height:342px}
+#project>section:nth-child(3){grid-column:1/-1;height:286px}
+#channels:not([hidden]),#nav:not(:empty){height:43px;flex-wrap:nowrap;overflow:auto;white-space:nowrap;align-items:center}
+#channels>*,#nav>*{flex:none}
+#nav .push{display:none}
+#nav:has([data-kind]){padding:0}
+#nav:has([data-kind]) .push{display:none}
+.performance #main>section{height:386px}
+.performance #main>section:nth-child(n+4):nth-child(-n+6){height:562px}
+.performance.report #main>section:nth-child(8){grid-column:auto}
+.waiting{background:linear-gradient(#202126 1px,transparent 1px) 0 16px/100% 32px;opacity:.55;margin:8px 18px}
+#loadError,#retryLoading{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:12px;background:#3f2121;color:white;z-index:4}
+@media(max-width:850px){
+ #basis{height:80px}
+ #intro{height:57px}
+}
+@media(max-width:680px){
+ #clock{display:none}
+ #basis{height:60px}
+ #intro{height:75px}
+ #main>section{height:370px}
+ #main>section:first-child{height:332px}
+ #main>section:nth-child(n+7){height:460px}
+ #project>section{height:326px}
+ .performance #main>section{height:360px}
+}
+.overview #project,html:not(.secured) #project>section:nth-child(3){display:none}
+#clock{width:14ch;white-space:nowrap}
+#runtime:before{margin-right:8px}
+#runtime{width:150px}
+#countries{height:clamp(186px,18vw,250px)}
+#trafficBand{min-height:196px}
+#networks{height:310px;overflow:auto}
+#views{height:160px;overflow:auto}
+#hours{min-height:150px}
+#accessStats{min-height:213px}
+#exitStats{min-height:267px}
+#trendScale,#trendRead,#heatRead,#mapRead{min-height:18px}
+#language{width:65px;min-width:0;padding:4px 5px;font-size:12px;border:1px solid #34353a;color:#eee;background:#141518;border-radius:6px}
+#dashboard{opacity:1;transition:opacity .18s ease}
+.loading #dashboard{opacity:0}
+#curtain{position:fixed;inset:0;z-index:99;background:#0d0e10;display:grid;place-content:center;justify-items:center;gap:16px;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .18s,visibility 0s .18s}
+.loading #curtain{visibility:visible;opacity:1;pointer-events:auto}
+#curtain b{font:650 22px system-ui;letter-spacing:-.04em;display:flex;align-items:center;gap:10px;color:#fafafa}
+#curtain svg{width:34px}
+#curtain div{height:2px;width:142px;background:#2b2c30;overflow:hidden}
+#curtain div:before{content:"";display:block;width:45%;height:100%;background:#ff594f;animation:loading 1.2s ease-in-out infinite}
+#curtain[aria-hidden] div:before{animation:none}
+@keyframes loading{from{transform:translateX(-110%)}to{transform:translateX(230%)}}
+html[lang=en] #cards small{letter-spacing:0}
+html[lang=en] #cards small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[lang=en] #liveSummary small{white-space:nowrap}
+html[lang=en] #basis{font-size:11px;line-height:15px}
+html[lang=en] #caption{max-width:100%}
+html[lang=en] .tabs b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:1000px){#runtime{display:none}}
+@media(max-width:790px){
+ header{gap:10px;flex-wrap:wrap;height:auto;min-height:60px;padding-block:8px}
+ header .brand{margin:0;font-size:18px}
+ #language{order:2;width:59px}
+ #guideBtn{margin-left:auto}
+}
+@media(max-width:540px){
+ header{display:grid;grid-template-columns:1fr auto auto;grid-template-rows:34px 32px;gap:2px 12px;padding-bottom:0}
+ header .brand{grid-column:1;grid-row:1}
+ header .push,#runtime,#clock{display:none}
+ #guideBtn{grid-column:2;grid-row:1}
+ #language{grid-column:3;grid-row:1}
+ #toData,#toPerf{grid-row:2;justify-self:start;height:32px}
+ #toPerf{grid-column:1; margin-left:112px}
+ #toData{grid-column:1}
+ html[lang=en] #cards small{font-size:10px}
+ html[lang=en] #livePlot .row>small{display:none}
+}
+@media(prefers-reduced-motion:reduce){#curtain div:before{animation:none;width:100%}#dashboard,#curtain{transition:none}}
+
+#curtain a{color:#ccc;position:absolute;top:60%;justify-self:center;pointer-events:auto;animation:retryDelay 14s step-end}
+@keyframes retryDelay{from{visibility:hidden}to{visibility:visible}}
+#curtain[aria-hidden] a{display:none}

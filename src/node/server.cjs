@@ -11,17 +11,7 @@ if (!dir || !require("node:path").isAbsolute(dir) || (fs.statSync(dir).mode & 0o
 const readOptional = (f) =>
   fs.existsSync(dir + "/" + f) ? fs.readFileSync(dir + "/" + f) : null;
 const worker = crypto.randomBytes(8).toString("hex");
-const perfTemplate = fs.readFileSync(
-  __dirname + "/../web/performance.html",
-  "utf8",
-);
-const template = fs
-  .readFileSync(__dirname + "/../web/console.html", "utf8")
-  .replace("__WORLD__", () =>
-    JSON.stringify(
-      JSON.parse(readOptional("world.json")?.toString() || "{}"),
-    ).replaceAll("<", "\\u003c"),
-  );
+const dashboard = require("./dashboard.cjs");
 const maps = [4, 6].map((i) => readOptional("country" + i + ".bin"));
 function jsLookup(db, ip) {
   const w = ip.length + 2;
@@ -366,12 +356,21 @@ function detailFor(q, url, ip, tick) {
     connection(asn, q.geoKey, detail.dimensions.traffic),
   );
   tick("link");
-  detail.dimensions.locality = cityLookup(q.geoKey);
+  detail.dimensions.locality = "";
+  if (["CN","TW","HK","MO"].includes(country)) detail.dimensions.locality = cityLookup(q.geoKey);
+  else if (country !== "ZZ" && q.geoKey && fs.existsSync(dir+"/city-index.json")) {
+    try {
+      const [,cc,area,place] = dashboard.city(dir,q.geoKey);
+      if (cc === country && (area || place) && !(area+place).includes("|"))
+        detail.dimensions.locality = [cc,area || "—",place].join("|");
+    } catch { /* Optional geography must not block request logging. */ }
+  }
   tick("city");
   return detail;
 }
 const liveKey = fs.readFileSync(dir + "/presence.key", "utf8").trim();
 if (!/^[a-f0-9]{64}$/i.test(liveKey)) throw Error("Invalid presence.key");
+const { mac, session } = dashboard.signing(liveKey);
 function memberId(scope, ip, q) {
   return crypto
     .createHmac("sha256", liveKey)
@@ -530,7 +529,7 @@ const server = (passenger ? require("node:http") : require("node:https")).create
     const start = performance.now(),
       t = {},
       nonce = crypto.randomBytes(16).toString("base64");
-    let safePath = "/[other]";
+    let safePath = "/[other]", ttl = 0;
 
     r.setHeader(
       "Permissions-Policy",
@@ -552,23 +551,25 @@ const server = (passenger ? require("node:http") : require("node:https")).create
     try {
       const url = new URL(q.url, origin);
       const ip = clientAddress(q);
-      const live =
+      const api = url.pathname.startsWith("/api/data/");
+      const path = api ? url.pathname.slice(9) : url.pathname;
+      const live = !api &&
         q.method === "GET" && q.headers["x-counting-presence"] === "1";
       const picture =
         /^\/a\/([a-zA-Z0-9_-]{1,64})(?:\/([a-zA-Z0-9_-]{1,48}))?\.(?:gif|jpg)$/.exec(
           url.pathname,
         );
-      const reportRoute = /^\/r\/([a-zA-Z0-9_-]{1,64})\/?$/.exec(url.pathname);
+      const reportRoute = /^\/r\/([a-zA-Z0-9_-]{1,64})\/?$/.exec(path);
       const technical =
-        url.pathname === "/performance" ||
+        path === "/performance" ||
         !!(reportRoute && url.searchParams.get("performance") === "1");
       if (url.origin !== origin || q.headers.host !== url.host) throw 400;
       if (picture || reportRoute || technical || url.pathname === "/")
         safePath = url.pathname;
       if (
-        url.pathname !== "/error" &&
+        url.pathname !== "/error" && url.pathname !== "/api/presence" &&
         !["GET", "HEAD"].includes(q.method) &&
-        !(reportRoute && q.method === "POST")
+        !(!api && reportRoute && q.method === "POST")
       )
         throw 405;
       tick("init");
@@ -578,6 +579,52 @@ const server = (passenger ? require("node:http") : require("node:https")).create
         status = 308;
         body = "";
         r.setHeader("Location", url.href);
+      } else if (url.pathname === "/api/presence") {
+        kind="presence";safePath=url.pathname;
+        if(q.method!=="POST")throw 405;
+        if(q.headers.origin!==origin)throw 403;
+        const tab=q.headers["x-counting-tab"]||"", action=q.headers["x-counting-presence"];
+        if(!/^[a-f0-9]{32}$/.test(tab)||!["pulse","leave"].includes(action))throw 400;
+        const reply=await store("visible",session(q)||memberId("@",ip,q),tab,action);
+        type="application/json";
+        if(action==="leave"){status=204;body=""}else body=JSON.stringify(reply);
+      } else if (url.pathname === "/api/ip/credits") {
+        safePath=url.pathname;
+        body=dashboard.ui["credits.html"];
+      } else if (url.pathname === "/api/ip") {
+        safePath=url.pathname;kind="ip";type="application/json";
+        r.setHeader("Link",'</api/ip/credits>; rel="describedby"');
+        const minute=Math.floor(Date.now()/60000);
+        if(await store("limit","ip:"+minute)>1200||await store("limit","ip:"+minute+":"+mac(ip))>60){
+          r.setHeader("Retry-After",60-Math.floor(Date.now()/1000)%60);throw 429;
+        }
+        const target=url.search ? url.searchParams.get("ip") : ip, probe={};
+        if(target&&target.length<=45&&!target.includes("%"))geo(target,probe);
+        const key=probe.geoKey;
+        if((url.search&&!/^\?ip=[^&;]+$/.test(url.search))||!dashboard.isPublic(key)){
+          status=400;body='{"error":"expected_one_public_ip"}';
+        }else{
+          const [continent,country,region,city]=dashboard.city(dir,key);
+          tick("city");
+          const asn=asnLabel(key), network=connection(asn,key,"unknown");
+          tick("link");
+          const address=key.length===16?new URL("http://["+target+"]/").hostname.slice(1,-1):target;
+          body=JSON.stringify({service:"Counting",ip:address,continent,country,region,city,asn,network,approximate:true});
+        }
+      } else if (/^\/assets\/(console|performance|locale)-[a-f0-9]{16}\.(js|css)$/.test(url.pathname)) {
+        safePath=url.pathname;kind="asset";
+        body=dashboard.ui[url.pathname.slice(8)];
+        if(!body)throw 404;
+        type=url.pathname.endsWith(".js")?"text/javascript; charset=utf-8":"text/css; charset=utf-8";
+        ttl=31536000;
+      } else if (url.pathname==="/world.json"||/^\/regions\/[A-Z]{2}\.json$/.test(url.pathname)){
+        safePath=url.pathname;kind="atlas";type="application/json";
+        if(url.pathname==="/world.json")body=readOptional("world.json")||"{}";
+        else {
+          const range=JSON.parse(readOptional("regions-index.json")||"{}")[url.pathname.slice(9,11)];
+          body=range?dashboard.block(dir+"/regions.bin",...range):"[]";
+        }
+        if(body.length>2)ttl=86400;
       } else if (url.pathname === "/error") {
         kind = "telemetry";
         safePath = "/error";
@@ -685,6 +732,7 @@ const server = (passenger ? require("node:http") : require("node:https")).create
         kind = "atlas";
         type = "application/json";
         body = atlas24;
+        if(body.length>2)ttl=86400;
         if (
           /(?:^|,)\s*gzip\s*(?:,|$)/i.test(q.headers["accept-encoding"] || "")
         ) {
@@ -699,7 +747,7 @@ const server = (passenger ? require("node:http") : require("node:https")).create
         type = "image/gif";
         r.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       } else if (reportRoute) {
-        kind = live ? "presence" : "report";
+        kind = live ? "presence" : api ? "data" : "report";
         const out =
           q.method === "POST"
             ? await media.post(q, r, reportRoute[1], ip)
@@ -709,44 +757,47 @@ const server = (passenger ? require("node:http") : require("node:https")).create
           type = "application/json";
         } else if (out.data) data = out.data;
         else {
+          if(api)throw out.status;
           if (out.json) type = "application/json";
           status = out.status;
           body = out.body;
         }
       } else if (url.pathname === "/" && live) {
         kind = "presence";
-        body = JSON.stringify(await store("pulse", memberId("@", ip, q)));
+        body = JSON.stringify(await store("pulse", ""));
         type = "application/json";
+      } else if(api && (technical || path==="/overview")){
+        safePath=url.pathname;kind="data";
+        if(technical)data=await home(q,url,ip,tick,"performance");
+        else {
+          const snapshot=await store("snapshot");
+          data={count:snapshot.count,stats:media.stats(snapshot.rows),profiles:{},tag:null,bench:null};
+        }
       } else if (url.pathname === "/" || technical) {
         kind = technical
           ? "performance"
           : q.method === "HEAD" || url.searchParams.has("read")
             ? "read"
             : "page";
-        const out = await home(q, url, ip, tick, kind);
+        const out = technical ? {} : await home(q, url, ip, tick, kind);
         if (kind === "read") {
           body = JSON.stringify(out);
           type = "application/json";
         } else data = out;
       } else throw 404;
       if (data) {
-        body = (technical ? perfTemplate : template)
-          .replace("__NONCE__", nonce)
-          .replace("__DATA__", () =>
-            JSON.stringify({
-              cityMeta: cityFile()?.m,
-              feed: signals()?.m,
-              stack,
-              technical,
-              ...data,
-            }).replaceAll("<", "\\u003c"),
-          );
-        if (
-          /(?:^|,)\s*gzip\s*(?:,|$)/i.test(q.headers["accept-encoding"] || "")
-        ) {
-          body = require("node:zlib").gzipSync(body, { level: 1 });
-          encoding = "gzip";
+        if(api){
+          type="application/json";
+          body=JSON.stringify({cityMeta:cityFile()?.m,feed:signals()?.m,stack,technical,...data});
+        }else{
+          if(kind==="page")session(q,r);
+          body=dashboard.shell(data,technical,nonce);
         }
+      }
+      if(type.startsWith("text/html") && !data && typeof body==="string" && body.includes("</main>"))
+        body=body.replace("</main>",dashboard.ui["locale.html"].replaceAll("__NONCE__",nonce)+"</main>");
+      if(!encoding && (ttl || data) && body.length>512 && /(?:^|,)\s*gzip\s*(?:,|$)/i.test(q.headers["accept-encoding"]||"")){
+        body=require("node:zlib").gzipSync(body,{level:1}); encoding="gzip";
       }
       tick("render");
     } catch (e) {
@@ -806,7 +857,7 @@ const server = (passenger ? require("node:http") : require("node:https")).create
     t.full = +(performance.now() - start).toFixed(4);
     r.setHeader(
       "Cache-Control",
-      "private, no-store, no-cache, max-age=0, must-revalidate, no-transform",
+      ttl && status===200 ? "public, max-age="+ttl+(ttl===31536000?", immutable":"") : "private, no-store, no-cache, max-age=0, must-revalidate, no-transform",
     );
     r.setHeader("Referrer-Policy", "same-origin");
     r.setHeader("X-Content-Type-Options", "nosniff");
@@ -814,7 +865,7 @@ const server = (passenger ? require("node:http") : require("node:https")).create
       "Content-Security-Policy",
       "default-src 'none'; connect-src 'self'; img-src 'self' data:; script-src 'nonce-" +
         nonce +
-        "'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        "'; style-src 'self' 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     );
     r.setHeader("X-Instance", worker);
     r.setHeader(

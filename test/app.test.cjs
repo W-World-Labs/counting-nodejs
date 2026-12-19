@@ -35,7 +35,7 @@ test(
       app.once("exit", () => fail(Error("launcher exited")));
     });
     const ca = fs.readFileSync(tmp + "/cert.pem");
-    function request(path, form, cookie = "", json = false) {
+    function request(path, form, cookie = "", json = false, headers = {}) {
       return new Promise((resolve, reject) => {
         const data = form
           ? json
@@ -49,6 +49,7 @@ test(
             ca,
             headers: {
               Origin: origin,
+              ...headers,
               Cookie: cookie,
               "Content-Type": json
                 ? "application/json"
@@ -72,6 +73,25 @@ test(
     assert.equal(home.status, 200);
     assert.ok(home.headers["x-counting-id"]);
     assert(!home.body.includes("__WORLD__"));
+    assert.match(home.body, /id="curtain"/);
+    const asset = home.body.match(/src="(\/assets\/console-[a-f0-9]+.js)"/)[1];
+    assert.match((await request(asset)).headers["cache-control"], /immutable/);
+    const live = home.headers["set-cookie"][0].split(";")[0];
+    const presence = (id, action) => request("/api/presence", {}, live, false, {
+      "X-Counting-Tab": id.repeat(32), "X-Counting-Presence": action,
+    });
+    for (const id of ["a", "b"]) {
+      const r = await presence(id, "pulse");
+      assert.equal(JSON.parse(r.body).online, 1);
+      assert.ok(r.headers["x-counting-id"]);
+    }
+    for (const id of ["a", "b"]) assert.equal((await presence(id, "leave")).status,204);
+    assert.equal(JSON.parse((await presence("a", "pulse")).body).online,0);
+    assert.equal((await request("/api/ip?ip=127.0.0.1")).status,400);
+    assert.equal((await request("/api/ip?ip=8.8.8.8")).status,503);
+    const snapshot=async()=>JSON.parse((await request("/api/data/overview")).body).count;
+    assert.equal(await snapshot(),1);
+    assert.equal(await snapshot(),1);
     const pwd = randomBytes(15).toString("hex");
     const page = "/r/test";
     const created = await request(page, {
@@ -84,6 +104,10 @@ test(
     const cookie = created.headers["set-cookie"][0].split(";")[0];
     assert.equal((await request(page)).status, 401);
     assert.equal((await request("/a/test.gif")).status, 200);
+    assert.equal((await request("/api/data"+page)).status,401);
+    const privateData=await request("/api/data"+page,null,cookie);
+    assert.equal(JSON.parse(privateData.body).count,1);
+    assert.match(privateData.headers["cache-control"],/no-store/);
     const token = JSON.parse(
       (await request(page, { action: "issue" }, cookie)).body,
     ).token;
